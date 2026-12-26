@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto chahiye</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#fffdf4;color:#17211b}
+main{max-width:480px;margin:auto;padding:12px}
+h1{margin:0 0 8px}
+#map{height:55vh;border-radius:14px}
+button{width:100%;font:700 1.2rem system-ui;padding:14px;margin-top:10px;border:2px solid #17211b;border-radius:10px;background:#ffc61a;color:#17211b}
+code{word-break:break-all;user-select:all}
+</style>
+</head>
+<body>
+<main>
+<h1>🛺 Auto chahiye</h1>
+<div id="map"></div>
+<p id="msg">जुड़ रहा है…</p>
+<button id="btn" hidden></button>
+</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,signInAnonymously} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,doc,getDoc,setDoc,updateDoc,deleteDoc,onSnapshot,collection,query,where,Timestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const app=initializeApp({
+  apiKey:"AIzaSyChw_eZZj8wRCp1Co21rTwTBL_6BtBsbYc",
+  authDomain:"auto-chahiye.firebaseapp.com",
+  projectId:"auto-chahiye",
+  storageBucket:"auto-chahiye.firebasestorage.app",
+  messagingSenderId:"614449257742",
+  appId:"1:614449257742:web:65cbdc37a4cfc75ced0b5f"
+});
+const db=getFirestore(app);
+const msg=document.getElementById('msg'),btn=document.getElementById('btn');
+const map=L.map('map').setView([22.9,79],5);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
+const pins=L.layerGroup().addTo(map);
+const fail=e=>msg.textContent='दिक्कत: '+(e.code||e.message);
+
+try{
+  const {user}=await signInAnonymously(getAuth(app));
+  if(location.search.includes('driver')) await driver(user.uid);
+  else rider(user.uid);
+}catch(e){fail(e)}
+
+function rider(uid){
+  const ref=doc(db,'riders',uid);
+  let active=false,timer;
+  onSnapshot(ref,s=>{
+    const d=s.data();
+    active=!!d && d.expiresAt.toMillis()>Date.now();
+    clearTimeout(timer);
+    pins.clearLayers();
+    btn.hidden=false;
+    btn.textContent=active?'रद्द करें / ऑटो मिल गया':'मुझे ऑटो चाहिए';
+    msg.textContent=!active?'बटन दबाने पर ही ड्राइवर आपको देखेंगे।':d.driver?'ऑटो वाला आ रहा है!':'ड्राइवर आपको 5 मिनट तक देख सकते हैं।';
+    if(active){
+      L.circleMarker([d.lat,d.lng],{radius:10}).addTo(pins);
+      map.setView([d.lat,d.lng],16);
+      timer=setTimeout(()=>deleteDoc(ref).catch(fail),d.expiresAt.toMillis()-Date.now());
+    }
+  },fail);
+  btn.onclick=()=>{
+    if(active){deleteDoc(ref).catch(fail);return}
+    msg.textContent='Location ली जा रही है…';
+    navigator.geolocation.getCurrentPosition(p=>{
+      setDoc(ref,{lat:p.coords.latitude,lng:p.coords.longitude,driver:null,
+        expiresAt:Timestamp.fromMillis(Date.now()+5*60000)}).catch(fail);
+    },()=>msg.textContent='Location की अनुमति दें और GPS चालू करें।',{enableHighAccuracy:true,timeout:15000});
+  };
+}
+
+async function driver(uid){
+  const ok=await getDoc(doc(db,'drivers',uid));
+  if(!ok.exists()){
+    msg.innerHTML='आप अभी verified driver नहीं हैं। यह ID admin को भेजें:<br><code>'+uid+'</code>';
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(p=>map.setView([p.coords.latitude,p.coords.longitude],15),()=>{});
+  let stop,first=true;
+  const listen=()=>{
+    if(stop)stop();
+    const q=query(collection(db,'riders'),where('expiresAt','>',Timestamp.fromMillis(Date.now()+60000)));
+    stop=onSnapshot(q,s=>{
+      pins.clearLayers();
+      msg.textContent=s.size?s.size+' सवारी इंतज़ार में। Pin दबाएँ।':'अभी कोई सवारी नहीं है।';
+      s.forEach(r=>{
+        const d=r.data(),taken=d.driver&&d.driver!==uid;
+        const m=L.circleMarker([d.lat,d.lng],{radius:12,color:taken?'gray':d.driver?'green':'red'}).addTo(pins);
+        const b=document.createElement('button');
+        b.textContent=taken?'कोई और जा रहा है':d.driver?'रास्ता देखें':'मैं आ रहा हूँ';
+        b.disabled=!!taken;
+        b.onclick=()=>{
+          if(d.driver===uid)location.href='https://www.google.com/maps/dir/?api=1&destination='+d.lat+','+d.lng;
+          else updateDoc(r.ref,{driver:uid}).catch(fail);
+        };
+        m.bindPopup(b);
+      });
+      if(first&&s.size){const d=s.docs[0].data();map.setView([d.lat,d.lng],15);first=false}
+    },fail);
+  };
+  listen();
+  setInterval(listen,60000);
+}
+</script>
+</body>
+</html>
