@@ -12,6 +12,7 @@ main{max-width:480px;margin:auto;padding:12px}
 h1{margin:0 0 8px}
 #map{height:55vh;border-radius:14px}
 button{width:100%;font:700 1.2rem system-ui;padding:14px;margin-top:10px;border:2px solid #17211b;border-radius:10px;background:#ffc61a;color:#17211b}
+input{box-sizing:border-box;width:100%;font:1.1rem system-ui;padding:12px;margin-top:8px;border:2px solid #17211b;border-radius:10px}
 code{word-break:break-all;user-select:all}
 </style>
 </head>
@@ -20,12 +21,16 @@ code{word-break:break-all;user-select:all}
 <h1>🛺 Auto chahiye</h1>
 <div id="map"></div>
 <p id="msg">जुड़ रहा है…</p>
+<div id="form" hidden>
+<input id="nm" placeholder="आपका नाम" maxlength="40">
+<input id="ph" type="tel" inputmode="numeric" placeholder="10 अंकों का mobile number" maxlength="10">
+</div>
 <button id="btn" hidden></button>
 </main>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {getAuth,signInAnonymously} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {getFirestore,doc,getDoc,setDoc,updateDoc,deleteDoc,onSnapshot,collection,query,where,Timestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {getFirestore,doc,getDoc,updateDoc,onSnapshot,writeBatch,collection,query,where,Timestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const app=initializeApp({
   apiKey:"AIzaSyChw_eZZj8wRCp1Co21rTwTBL_6BtBsbYc",
@@ -51,26 +56,33 @@ try{
 function rider(uid){
   const ref=doc(db,'riders',uid);
   let active=false,timer;
+  const contact=doc(db,'contacts',uid),form=document.getElementById('form'),nm=document.getElementById('nm'),ph=document.getElementById('ph');
+  try{nm.value=localStorage.getItem('nm')||'';ph.value=localStorage.getItem('ph')||''}catch(e){}
+  const cancel=()=>writeBatch(db).delete(ref).delete(contact).commit().catch(fail);
   onSnapshot(ref,s=>{
     const d=s.data();
     active=!!d && d.expiresAt.toMillis()>Date.now();
     clearTimeout(timer);
     pins.clearLayers();
     btn.hidden=false;
+    form.hidden=active;
     btn.textContent=active?'रद्द करें / ऑटो मिल गया':'मुझे ऑटो चाहिए';
     msg.textContent=!active?'बटन दबाने पर ही ड्राइवर आपको देखेंगे।':d.driver?'ऑटो वाला आ रहा है!':'ड्राइवर आपको 5 मिनट तक देख सकते हैं।';
     if(active){
       L.circleMarker([d.lat,d.lng],{radius:10}).addTo(pins);
       map.setView([d.lat,d.lng],16);
-      timer=setTimeout(()=>deleteDoc(ref).catch(fail),d.expiresAt.toMillis()-Date.now());
+      timer=setTimeout(cancel,d.expiresAt.toMillis()-Date.now());
     }
   },fail);
   btn.onclick=()=>{
-    if(active){deleteDoc(ref).catch(fail);return}
+    if(active){cancel();return}
+    const name=nm.value.trim(),phone=ph.value.trim();
+    if(!name||!/^[0-9]{10}$/.test(phone)){msg.textContent='नाम और 10 अंकों का mobile number भरें।';return}
+    try{localStorage.setItem('nm',name);localStorage.setItem('ph',phone)}catch(e){}
     msg.textContent='Location ली जा रही है…';
     navigator.geolocation.getCurrentPosition(p=>{
-      setDoc(ref,{lat:p.coords.latitude,lng:p.coords.longitude,driver:null,
-        expiresAt:Timestamp.fromMillis(Date.now()+5*60000)}).catch(fail);
+      writeBatch(db).set(contact,{name,phone}).set(ref,{lat:p.coords.latitude,lng:p.coords.longitude,driver:null,
+        expiresAt:Timestamp.fromMillis(Date.now()+5*60000)}).commit().catch(fail);
     },()=>msg.textContent='Location की अनुमति दें और GPS चालू करें।',{enableHighAccuracy:true,timeout:15000});
   };
 }
@@ -115,12 +127,21 @@ async function driver(uid){
         const m=L.circleMarker([d.lat,d.lng],{radius:12,color:taken?'gray':d.driver?'green':'red'}).addTo(pins);
         const b=document.createElement('button');
         b.textContent=taken?'कोई और जा रहा है':d.driver?'रास्ता देखें':'मैं आ रहा हूँ';
+        const box=document.createElement('div');
+        if(d.driver===uid)getDoc(doc(db,'contacts',r.id)).then(c=>{
+          if(!c.exists())return;
+          const a=document.createElement('a');
+          a.href='tel:'+c.data().phone;
+          a.textContent='📞 '+c.data().name+' को call करें';
+          box.prepend(a);
+        }).catch(fail);
+        box.append(b);
         b.disabled=!!taken;
         b.onclick=()=>{
           if(d.driver===uid)location.href='https://www.google.com/maps/dir/?api=1&destination='+d.lat+','+d.lng;
           else updateDoc(r.ref,{driver:uid}).catch(fail);
         };
-        m.bindPopup(b);
+        m.bindPopup(box,{minWidth:200});
       });
       if(fresh)ring();
       if(first&&s.size){const d=s.docs[0].data();map.setView([d.lat,d.lng],15);first=false}
