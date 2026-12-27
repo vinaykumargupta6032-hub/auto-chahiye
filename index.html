@@ -82,14 +82,35 @@ async function driver(uid){
     return;
   }
   navigator.geolocation.getCurrentPosition(p=>map.setView([p.coords.latitude,p.coords.longitude],15),()=>{});
-  let stop,first=true;
+  let stop,first=true,ac;
+  const seen=new Set();
+  const ring=()=>{
+    if(navigator.vibrate)navigator.vibrate([400,200,400]);
+    if(!ac)return;
+    ac.resume();
+    [0,0.35,0.7].forEach(t=>{
+      const o=ac.createOscillator();
+      o.frequency.value=880;o.connect(ac.destination);
+      o.start(ac.currentTime+t);o.stop(ac.currentTime+t+0.25);
+    });
+  };
+  btn.hidden=false;
+  btn.textContent='🔔 आवाज़ चालू करें';
+  btn.onclick=()=>{
+    ac=ac||new AudioContext();
+    ring();
+    btn.textContent='🔔 आवाज़ चालू है (test करें)';
+  };
   const listen=()=>{
     if(stop)stop();
     const q=query(collection(db,'riders'),where('expiresAt','>',Timestamp.fromMillis(Date.now()+60000)));
     stop=onSnapshot(q,s=>{
       pins.clearLayers();
       msg.textContent=s.size?s.size+' सवारी इंतज़ार में। Pin दबाएँ।':'अभी कोई सवारी नहीं है।';
+      let fresh=false;
       s.forEach(r=>{
+        const key=r.id+r.data().expiresAt.toMillis();
+        if(!seen.has(key)){seen.add(key);if(!r.data().driver)fresh=true}
         const d=r.data(),taken=d.driver&&d.driver!==uid;
         const m=L.circleMarker([d.lat,d.lng],{radius:12,color:taken?'gray':d.driver?'green':'red'}).addTo(pins);
         const b=document.createElement('button');
@@ -101,6 +122,7 @@ async function driver(uid){
         };
         m.bindPopup(b);
       });
+      if(fresh)ring();
       if(first&&s.size){const d=s.docs[0].data();map.setView([d.lat,d.lng],15);first=false}
     },fail);
   };
